@@ -559,6 +559,8 @@ function parseStoreDirectory(file) {
             storeId: col1
           };
         }
+        const sample = Object.entries(map).slice(0, 5);
+        console.log('[StoreDir] parsed', Object.keys(map).length, 'stores. Sample:', JSON.stringify(sample));
         resolve(map);
       } catch(err) { reject(err); }
     };
