@@ -536,19 +536,20 @@ function parseStoreDirectory(file) {
         const map = {};
         let currentDirector = '';
         let currentASM = '';
+        const SKIP = ['DIRECTOR', 'STORE ID', 'STORE NAME', 'ASM NAME', 'ADDRESS', ''];
         for (const row of rows) {
           const col0 = String(row[0] || '').trim();
           const col1 = String(row[1] || '').trim();
           const col4 = String(row[4] || '').trim();
-          // Skip section header rows (col1 is not an 8-digit store ID)
+          // Skip non-store rows
           if (!/^\d{8}$/.test(col1)) {
-            // Might be a director header row
-            if (col0 && col0 !== 'DIRECTOR' && col0.length > 2) currentDirector = col0;
+            // Capture director from col0 on divider/header rows too
+            if (col0 && !SKIP.includes(col0.toUpperCase()) && col0.length > 2) currentDirector = col0;
             continue;
           }
-          // col4 is ASM name (skip if it's the header text "ASM NAME")
+          // On store rows, col0 may also carry the director name
+          if (col0 && !SKIP.includes(col0.toUpperCase()) && col0.length > 2) currentDirector = col0;
           if (col4 && col4 !== 'ASM NAME') currentASM = col4;
-          const storeNum = col1.slice(-3).replace(/^0+/, '') || col1.slice(-3); // last 3 digits
           const storeNumClean = parseInt(col1.slice(-3), 10).toString();
           map[storeNumClean] = {
             director: currentDirector,
