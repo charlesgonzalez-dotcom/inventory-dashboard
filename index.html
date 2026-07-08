@@ -283,6 +283,31 @@ table.product-table tr:hover td { background: #12121a; }
     </div>
   </div>
 
+  <!-- Month-over-Month Comparison -->
+  <div id="compare-section" style="display:none;padding:0 24px 16px">
+    <div class="section-divider" style="margin-bottom:12px"><h2>&#128201; Month-over-Month Comparison</h2></div>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap" id="compare-dir-filters"></div>
+    <div style="border-radius:8px;border:1px solid #1e1e2e;overflow:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead>
+          <tr>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Director</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">ASM</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap" id="cmp-prev-hdr">Prev Units</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap" id="cmp-curr-hdr">Curr Units</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Unit Δ</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Unit %</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Prev Value</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Curr Value</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Value Δ</th>
+            <th style="background:#1a1a2e;color:#666;padding:10px 14px;text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap">Value %</th>
+          </tr>
+        </thead>
+        <tbody id="compare-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- ASM breakdown table -->
   <div class="asm-grid" id="asm-grid-section">
     <div class="section-divider"><h2>ASM Breakdown</h2></div>
@@ -751,6 +776,7 @@ function render() {
   renderKPIs(fd, prev);
   renderCharts(fd);
   renderASMTable(fd);
+  renderCompareTable();
   renderTable();
 }
 
@@ -846,6 +872,75 @@ function renderASMTable(fd) {
       <td style="color:#888">$${fmt$(a.storeCount ? a.totalCost / a.storeCount : 0)}</td>
       <td class="bar-cell"><div class="mini-bar" style="width:${a.barPct}%"></div></td>
     </tr>`).join('');
+}
+
+// ── Month-over-Month Comparison Table ──────────────────────────────────────
+let cmpDirFilter = '';
+function renderCompareTable() {
+  const sec = document.getElementById('compare-section');
+  if (!compareKey || !snapshots[compareKey] || !currentData) { sec.style.display = 'none'; return; }
+  sec.style.display = 'block';
+
+  const prev = snapshots[compareKey];
+  const curr = currentData;
+
+  // Update column headers
+  document.getElementById('cmp-prev-hdr').textContent = fmtMonth(compareKey) + ' Units';
+  document.getElementById('cmp-curr-hdr').textContent = fmtMonth(curr.month) + ' Units';
+
+  // Build combined ASM list from both months
+  const allASMs = new Set([...Object.keys(curr.byASM), ...Object.keys(prev.byASM)]);
+  const rows = [];
+  for (const asm of allASMs) {
+    const c = curr.byASM[asm] || { totalQty: 0, totalCost: 0, director: prev.byASM[asm]?.director || '' };
+    const p = prev.byASM[asm] || { totalQty: 0, totalCost: 0 };
+    rows.push({
+      director: c.director || prev.byASM[asm]?.director || '',
+      asm,
+      prevUnits: p.totalQty, currUnits: c.totalQty,
+      prevValue: p.totalCost, currValue: c.totalCost,
+      unitDelta: c.totalQty - p.totalQty,
+      valueDelta: c.totalCost - p.totalCost,
+      unitPct: p.totalQty ? ((c.totalQty - p.totalQty) / p.totalQty * 100) : null,
+      valuePct: p.totalCost ? ((c.totalCost - p.totalCost) / p.totalCost * 100) : null
+    });
+  }
+  rows.sort((a, b) => a.director.localeCompare(b.director) || a.asm.localeCompare(b.asm));
+
+  // Director filter buttons
+  const dirs = [...new Set(rows.map(r => r.director))].sort();
+  const dfEl = document.getElementById('compare-dir-filters');
+  dfEl.innerHTML = `<button class="cat-btn ${cmpDirFilter===''?'active':''}" onclick="setCmpDir('',this)">All Directors</button>` +
+    dirs.map(d => `<button class="cat-btn ${cmpDirFilter===d?'active':''}" onclick="setCmpDir('${e(d)}',this)">${e(d)}</button>`).join('');
+
+  const filtered = cmpDirFilter ? rows.filter(r => r.director === cmpDirFilter) : rows;
+
+  const deltaCell = (val, pct) => {
+    if (val === 0 && pct === null) return `<td style="text-align:right;color:#555">—</td><td style="text-align:right;color:#555">—</td>`;
+    const color = val > 0 ? '#22c55e' : val < 0 ? '#ef4444' : '#888';
+    const arrow = val > 0 ? '▲' : val < 0 ? '▼' : '';
+    const pctStr = pct !== null ? Math.abs(pct).toFixed(1) + '%' : '—';
+    return `<td style="text-align:right;color:${color}">${arrow} ${Math.abs(val).toLocaleString()}</td><td style="text-align:right;color:${color}">${arrow} ${pctStr}</td>`;
+  };
+
+  document.getElementById('compare-tbody').innerHTML = filtered.map((r, i) => {
+    const prevRow = i > 0 && filtered[i-1].director === r.director;
+    return `<tr>
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;color:#888">${prevRow ? '' : e(r.director)}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;font-weight:600;color:#ccc">${e(r.asm)}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;text-align:right;color:#888">${r.prevUnits.toLocaleString()}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;text-align:right;color:#ccc;font-weight:600">${r.currUnits.toLocaleString()}</td>
+      ${deltaCell(r.unitDelta, r.unitPct)}
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;text-align:right;color:#888">$${fmt$(r.prevValue)}</td>
+      <td style="padding:9px 14px;border-bottom:1px solid #0f0f1a;text-align:right;color:#f59e0b;font-weight:600">$${fmt$(r.currValue)}</td>
+      ${deltaCell(r.valueDelta, r.valuePct)}
+    </tr>`;
+  }).join('');
+}
+
+function setCmpDir(dir, btn) {
+  cmpDirFilter = dir;
+  renderCompareTable();
 }
 
 // ── Product table ──────────────────────────────────────────────────────────
