@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Talk4Less Wireless — Inventory Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #0a0a0f; color: #e0e0e0; font-family: 'Segoe UI', sans-serif; min-height: 100vh; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  background: #12121a; padding: 12px 24px;
+  border-bottom: 1px solid #1e1e2e; position: sticky; top: 0; z-index: 100;
+}
+.logo { font-size: 20px; font-weight: 700; color: #4f9eff; letter-spacing: 1px; }
+.logo span { color: #888; font-size: 13px; font-weight: 400; margin-left: 12px; }
+.topbar-right { display: flex; align-items: center; gap: 12px; }
+.snapshot-select { background: #1a1a2e; border: 1px solid #2a2a3e; color: #ccc; padding: 6px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.upload-btn { padding: 6px 16px; border-radius: 6px; background: #4f9eff; color: white; border: none; font-size: 13px; cursor: pointer; font-weight: 600; }
+.upload-btn:hover { background: #3b82f6; }
+.compare-btn { padding: 6px 14px; border-radius: 6px; background: #1a1a2e; color: #888; border: 1px solid #2a2a3e; font-size: 13px; cursor: pointer; }
+.compare-btn.active { border-color: #22c55e; color: #22c55e; }
+
+/* Upload overlay */
+.upload-overlay {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+  z-index: 200; align-items: center; justify-content: center;
+}
+.upload-overlay.show { display: flex; }
+.upload-modal { background: #12121a; border-radius: 12px; padding: 32px; width: 600px; border: 1px solid #2a2a3e; }
+.upload-modal h2 { color: #ccc; margin-bottom: 20px; font-size: 18px; }
+.upload-zone { border: 2px dashed #2a2a3e; border-radius: 8px; padding: 24px; text-align: center; cursor: pointer; transition: all 0.2s; margin-bottom: 16px; }
+.upload-zone:hover, .upload-zone.dragover { border-color: #4f9eff; background: #1a1a2e; }
+.upload-zone p { color: #888; font-size: 13px; }
+.upload-zone .file-name { color: #22c55e; font-size: 13px; margin-top: 6px; }
+.upload-zone .icon { font-size: 32px; margin-bottom: 8px; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+.btn-cancel { padding: 8px 20px; border-radius: 6px; background: #1a1a2e; border: 1px solid #2a2a3e; color: #888; cursor: pointer; font-size: 14px; }
+.btn-process { padding: 8px 20px; border-radius: 6px; background: #4f9eff; border: none; color: white; cursor: pointer; font-size: 14px; font-weight: 600; }
+.btn-process:disabled { background: #2a2a3e; color: #555; cursor: not-allowed; }
+.progress-bar { height: 4px; background: #1a1a2e; border-radius: 2px; margin-top: 12px; overflow: hidden; display: none; }
+.progress-fill { height: 100%; background: #4f9eff; width: 0%; transition: width 0.3s; border-radius: 2px; }
+
+/* Filters */
+.filters {
+  display: flex; gap: 16px; padding: 12px 24px;
+  background: #0f0f1a; border-bottom: 1px solid #1e1e2e; flex-wrap: wrap; align-items: flex-end;
+}
+.filter-group { display: flex; flex-direction: column; gap: 4px; }
+.filter-label { font-size: 11px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; }
+.filter-select {
+  background: #1a1a2e; border: 1px solid #2a2a3e; color: #ccc;
+  padding: 7px 28px 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; min-width: 180px;
+  appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center;
+}
+.filter-select:focus { outline: none; border-color: #4f9eff; }
+.reset-btn { padding: 7px 14px; border-radius: 6px; background: transparent; border: 1px solid #2a2a3e; color: #666; cursor: pointer; font-size: 12px; align-self: flex-end; }
+.reset-btn:hover { border-color: #ef4444; color: #ef4444; }
+.filter-cat-group { display: flex; gap: 6px; align-self: flex-end; }
+.cat-btn { padding: 5px 12px; border-radius: 20px; border: 1px solid #2a2a3e; background: #1a1a2e; color: #888; cursor: pointer; font-size: 12px; }
+.cat-btn.active { border-color: #4f9eff; color: #4f9eff; background: rgba(79,158,255,0.1); }
+
+/* KPIs */
+.kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; padding: 20px 24px; }
+.kpi { background: #12121a; border-radius: 8px; padding: 16px 20px; border: 1px solid #1e1e2e; position: relative; overflow: hidden; }
+.kpi::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--accent, #4f9eff); }
+.kpi-value { font-size: 26px; font-weight: 800; color: var(--accent, #4f9eff); }
+.kpi-label { font-size: 11px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 5px; }
+.kpi-change { font-size: 11px; margin-top: 4px; }
+.kpi-change.up { color: #22c55e; }
+.kpi-change.down { color: #ef4444; }
+
+/* Charts */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 24px 16px; }
+.charts-row-3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; padding: 0 24px 16px; }
+.chart-card { background: #12121a; border-radius: 8px; padding: 20px; border: 1px solid #1e1e2e; }
+.chart-card h3 { font-size: 12px; color: #666; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 16px; font-weight: 600; }
+.chart-card canvas { max-height: 260px; }
+
+/* ASM table */
+.asm-grid { padding: 0 24px 16px; }
+.asm-table-wrap { border-radius: 8px; border: 1px solid #1e1e2e; overflow: hidden; }
+.asm-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.asm-table-wrap th { background: #1a1a2e; color: #666; padding: 10px 14px; text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+.asm-table-wrap td { padding: 9px 14px; border-bottom: 1px solid #0f0f1a; color: #ccc; }
+.asm-table-wrap tr:last-child td { border-bottom: none; }
+.asm-table-wrap tr:hover td { background: #1a1a2e; }
+.bar-cell { width: 200px; }
+.mini-bar { height: 8px; border-radius: 4px; background: #4f9eff; display: inline-block; }
+
+/* Product table */
+.table-section { padding: 0 24px 32px; }
+.table-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.table-title { font-size: 14px; color: #ccc; font-weight: 600; }
+.table-controls { display: flex; gap: 8px; align-items: center; }
+.search-input { background: #1a1a2e; border: 1px solid #2a2a3e; color: #ccc; padding: 7px 12px; border-radius: 6px; font-size: 13px; width: 240px; }
+.search-input::placeholder { color: #444; }
+.sort-select { background: #1a1a2e; border: 1px solid #2a2a3e; color: #888; padding: 7px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.table-wrap { border-radius: 8px; border: 1px solid #1e1e2e; max-height: 480px; overflow-y: auto; overflow-x: auto; }
+table.product-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.product-table th { background: #1a1a2e; color: #666; padding: 10px 12px; text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; position: sticky; top: 0; white-space: nowrap; cursor: pointer; user-select: none; }
+table.product-table th:hover { color: #4f9eff; }
+table.product-table td { padding: 8px 12px; border-bottom: 1px solid #0f0f1a; color: #ccc; white-space: nowrap; }
+table.product-table tr:hover td { background: #12121a; }
+.badge { padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.badge-device { background: rgba(79,158,255,0.15); color: #4f9eff; }
+.badge-accessory { background: rgba(34,197,94,0.15); color: #22c55e; }
+.badge-misc { background: rgba(245,158,11,0.15); color: #f59e0b; }
+.badge-available { background: rgba(34,197,94,0.1); color: #22c55e; }
+.badge-non { background: rgba(239,68,68,0.1); color: #ef4444; }
+.badge-order { background: rgba(79,158,255,0.1); color: #4f9eff; }
+.tbl-count { font-size: 11px; color: #555; }
+
+/* Empty / loading */
+.empty-state { text-align: center; padding: 100px 20px; }
+.empty-state .icon { font-size: 48px; margin-bottom: 16px; }
+.empty-state h2 { font-size: 20px; color: #555; margin-bottom: 8px; }
+.empty-state p { font-size: 14px; color: #444; }
+
+.toast { position: fixed; bottom: 20px; right: 20px; background: #1a1a2e; border: 1px solid #2a2a3e; border-radius: 8px; padding: 12px 20px; font-size: 13px; color: #ccc; z-index: 300; display: none; }
+.toast.show { display: block; }
+.toast.error { border-color: #ef4444; color: #ef4444; }
+.toast.success { border-color: #22c55e; color: #22c55e; }
+
+.section-divider { padding: 0 24px; margin-bottom: 8px; }
+.section-divider h2 { font-size: 13px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #1e1e2e; padding-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <div class="logo">Talk4Less Wireless <span>Inventory Dashboard</span></div>
+  </div>
+  <div class="topbar-right">
+    <select class="snapshot-select" id="snapshot-select" onchange="loadSnapshot(this.value)">
+      <option value="">-- Select Month --</option>
+    </select>
+    <button class="compare-btn" id="compare-btn" onclick="toggleCompare()">&#9660; Compare Month</button>
+    <button class="upload-btn" onclick="openUpload()">&#8679; Import Report</button>
+  </div>
+</div>
+
+<!-- Upload Modal -->
+<div class="upload-overlay" id="upload-overlay">
+  <div class="upload-modal">
+    <h2>&#8679; Import Inventory Report</h2>
+
+    <div style="margin-bottom:12px">
+      <div class="filter-label" style="margin-bottom:6px">1. Inventory Report (from Aktivate/ABO)</div>
+      <div class="upload-zone" id="inv-zone" onclick="document.getElementById('inv-file').click()" ondragover="zoneDrag(event,'inv-zone')" ondragleave="zoneDrag(event,'inv-zone',true)" ondrop="zoneDrop(event,'inv')">
+        <div class="icon">&#128196;</div>
+        <p>Click or drag & drop your Inventory_Listing_Report Excel file</p>
+        <div class="file-name" id="inv-name" style="display:none"></div>
+      </div>
+      <input type="file" id="inv-file" accept=".xlsx,.xls" style="display:none" onchange="fileChosen(this,'inv')">
+    </div>
+
+    <div>
+      <div class="filter-label" style="margin-bottom:6px">2. Store Directory (optional — required only on first import)</div>
+      <div class="upload-zone" id="dir-zone" onclick="document.getElementById('dir-file').click()" ondragover="zoneDrag(event,'dir-zone')" ondragleave="zoneDrag(event,'dir-zone',true)" ondrop="zoneDrop(event,'dir')">
+        <div class="icon">&#128193;</div>
+        <p>Click or drag & drop your StoreDirect Excel file</p>
+        <div class="file-name" id="dir-name" style="display:none"></div>
+      </div>
+      <input type="file" id="dir-file" accept=".xlsx,.xls" style="display:none" onchange="fileChosen(this,'dir')">
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="filter-label" style="margin-bottom:6px">Report Month</div>
+      <input type="month" id="report-month" style="background:#1a1a2e;border:1px solid #2a2a3e;color:#ccc;padding:7px 12px;border-radius:6px;font-size:13px" value="">
+    </div>
+
+    <div class="progress-bar" id="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    <div style="margin-top:8px;font-size:12px;color:#555" id="progress-msg"></div>
+
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeUpload()">Cancel</button>
+      <button class="btn-process" id="process-btn" onclick="processFiles()" disabled>Process & Import</button>
+    </div>
+  </div>
+</div>
+
+<!-- Filters -->
+<div class="filters" id="filters-bar" style="display:none">
+  <div class="filter-group">
+    <div class="filter-label">Director</div>
+    <select class="filter-select" id="f-director" onchange="onFilterChange('director')">
+      <option value="">All Directors</option>
+    </select>
+  </div>
+  <div class="filter-group">
+    <div class="filter-label">ASM</div>
+    <select class="filter-select" id="f-asm" onchange="onFilterChange('asm')">
+      <option value="">All ASMs</option>
+    </select>
+  </div>
+  <div class="filter-group">
+    <div class="filter-label">Store</div>
+    <select class="filter-select" id="f-store" onchange="onFilterChange('store')">
+      <option value="">All Stores</option>
+    </select>
+  </div>
+  <div class="filter-cat-group">
+    <div class="filter-label" style="width:100%">Category</div>
+    <button class="cat-btn active" onclick="setCat('all',this)">All</button>
+    <button class="cat-btn" onclick="setCat('DEVICE',this)">Devices</button>
+    <button class="cat-btn" onclick="setCat('ACCESSORY',this)">Accessories</button>
+    <button class="cat-btn" onclick="setCat('MISCELLANEOUS',this)">Misc</button>
+  </div>
+  <button class="reset-btn" onclick="resetFilters()">&#10006; Reset</button>
+  <div style="margin-left:auto;font-size:12px;color:#555" id="filter-scope-label"></div>
+</div>
+
+<!-- Empty State -->
+<div class="empty-state" id="empty-state">
+  <div class="icon">&#128202;</div>
+  <h2>No inventory data loaded</h2>
+  <p>Click <strong style="color:#4f9eff">Import Report</strong> to upload your monthly Aktivate export</p>
+</div>
+
+<!-- Dashboard content -->
+<div id="dashboard" style="display:none">
+
+  <!-- KPIs -->
+  <div class="kpi-row" id="kpi-row">
+    <div class="kpi" style="--accent:#4f9eff">
+      <div class="kpi-value" id="kpi-stores">—</div>
+      <div class="kpi-label">&#127978; Stores</div>
+      <div class="kpi-change" id="kpi-stores-chg"></div>
+    </div>
+    <div class="kpi" style="--accent:#8b5cf6">
+      <div class="kpi-value" id="kpi-skus">—</div>
+      <div class="kpi-label">&#128230; Unique SKUs</div>
+      <div class="kpi-change" id="kpi-skus-chg"></div>
+    </div>
+    <div class="kpi" style="--accent:#22c55e">
+      <div class="kpi-value" id="kpi-units">—</div>
+      <div class="kpi-label">&#128717; Total Units</div>
+      <div class="kpi-change" id="kpi-units-chg"></div>
+    </div>
+    <div class="kpi" style="--accent:#f59e0b">
+      <div class="kpi-value" id="kpi-value">—</div>
+      <div class="kpi-label">&#128176; Inventory Value</div>
+      <div class="kpi-change" id="kpi-value-chg"></div>
+    </div>
+    <div class="kpi" style="--accent:#06b6d4">
+      <div class="kpi-value" id="kpi-avg">—</div>
+      <div class="kpi-label">&#128200; Avg Value / Store</div>
+      <div class="kpi-change" id="kpi-avg-chg"></div>
+    </div>
+  </div>
+
+  <!-- Charts row 1 -->
+  <div class="charts-row-3">
+    <div class="chart-card">
+      <h3>&#127942; Top 20 Products by Units</h3>
+      <canvas id="chart-top-products"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>&#129522; Category Breakdown (Units)</h3>
+      <canvas id="chart-category"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>&#128994; Inventory Status</h3>
+      <canvas id="chart-status"></canvas>
+    </div>
+  </div>
+
+  <!-- Charts row 2 -->
+  <div class="charts-row">
+    <div class="chart-card">
+      <h3>&#128200; Inventory Value by ASM ($)</h3>
+      <canvas id="chart-asm-value"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>&#128179; Units by Director</h3>
+      <canvas id="chart-director"></canvas>
+    </div>
+  </div>
+
+  <!-- ASM breakdown table -->
+  <div class="asm-grid" id="asm-grid-section">
+    <div class="section-divider"><h2>ASM Breakdown</h2></div>
+    <div class="asm-table-wrap">
+      <table id="asm-table">
+        <thead>
+          <tr>
+            <th>Director</th>
+            <th>ASM</th>
+            <th>Stores</th>
+            <th>SKUs</th>
+            <th>Units</th>
+            <th>Total Value</th>
+            <th>Avg / Store</th>
+            <th style="width:200px">Value Distribution</th>
+          </tr>
+        </thead>
+        <tbody id="asm-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Product table -->
+  <div class="table-section" style="margin-top:16px">
+    <div class="section-divider"><h2>Product Inventory</h2></div>
+    <div class="table-header" style="margin-top:12px">
+      <div class="tbl-count" id="tbl-count"></div>
+      <div class="table-controls">
+        <input type="text" class="search-input" id="product-search" placeholder="&#128269; Search products..." oninput="renderTable()">
+        <select class="sort-select" id="sort-select" onchange="renderTable()">
+          <option value="units-desc">Units: High → Low</option>
+          <option value="units-asc">Units: Low → High</option>
+          <option value="value-desc">Value: High → Low</option>
+          <option value="value-asc">Value: Low → High</option>
+          <option value="name-asc">Name: A → Z</option>
+          <option value="stores-desc">Most Stores</option>
+        </select>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="product-table">
+        <thead>
+          <tr>
+            <th onclick="sortBy('name')">Product Name</th>
+            <th onclick="sortBy('sku')">SKU</th>
+            <th onclick="sortBy('cat')">Category</th>
+            <th onclick="sortBy('subcat')">Sub Category</th>
+            <th onclick="sortBy('units')" style="text-align:right">Units</th>
+            <th onclick="sortBy('value')" style="text-align:right">Total Value</th>
+            <th onclick="sortBy('avg')" style="text-align:right">Avg Cost</th>
+            <th onclick="sortBy('stores')" style="text-align:right">Stores</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="product-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+</div><!-- /dashboard -->
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── localStorage wrapper (fails gracefully in data:/file: contexts) ─────────
+const LS = {
+  get: (k) => { try { return localStorage.getItem(k); } catch(e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch(e) { return false; } }
+};
+
+// ── State ──────────────────────────────────────────────────────────────────
+let snapshots = {};       // { 'YYYY-MM': processedData }
+let storeMap = {};        // { storeNum: { director, asm, storeName, address } }
+let storeMapSaved = {};   // persisted to localStorage
+let currentKey = null;
+let compareKey = null;
+let filters = { director: '', asm: '', store: '', cat: 'all' };
+let currentData = null;   // derived from currentKey + filters
+let charts = {};
+let pendingInvFile = null;
+let pendingDirFile = null;
+
+// ── Init ───────────────────────────────────────────────────────────────────
+(function init() {
+  // Load saved store map
+  try { storeMapSaved = JSON.parse(LS.get('t4l_storemap') || '{}'); storeMap = { ...storeMapSaved }; } catch(e) {}
+  // Load saved snapshots index
+  try {
+    const idx = JSON.parse(LS.get('t4l_snapshots') || '[]');
+    idx.forEach(k => {
+      try { snapshots[k] = JSON.parse(LS.get('t4l_snap_' + k)); } catch(e) {}
+    });
+  } catch(e) {}
+  // Set default month
+  document.getElementById('report-month').value = new Date().toISOString().slice(0, 7);
+  updateSnapshotDropdown();
+  if (Object.keys(snapshots).length > 0) {
+    const latest = Object.keys(snapshots).sort().pop();
+    loadSnapshot(latest);
+  }
+})();
+
+// ── Upload flow ────────────────────────────────────────────────────────────
+function openUpload() { document.getElementById('upload-overlay').classList.add('show'); checkProcessBtn(); }
+function closeUpload() { document.getElementById('upload-overlay').classList.remove('show'); pendingInvFile = null; pendingDirFile = null; resetZones(); }
+
+function resetZones() {
+  ['inv','dir'].forEach(p => {
+    document.getElementById(p+'-name').style.display = 'none';
+    document.getElementById(p+'-zone').style.borderColor = '';
+  });
+}
+
+function fileChosen(input, prefix) {
+  const file = input.files[0]; if (!file) return;
+  if (prefix === 'inv') pendingInvFile = file;
+  else pendingDirFile = file;
+  const el = document.getElementById(prefix + '-name');
+  el.textContent = '✓ ' + file.name;
+  el.style.display = 'block';
+  document.getElementById(prefix + '-zone').style.borderColor = '#22c55e';
+  checkProcessBtn();
+}
+
+function zoneDrag(e, id, leave) {
+  e.preventDefault();
+  document.getElementById(id).classList.toggle('dragover', !leave);
+}
+function zoneDrop(e, prefix) {
+  e.preventDefault();
+  const id = prefix + '-zone';
+  document.getElementById(id).classList.remove('dragover');
+  const file = e.dataTransfer.files[0]; if (!file) return;
+  const inp = document.getElementById(prefix + '-file');
+  const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files;
+  fileChosen(inp, prefix);
+}
+
+function checkProcessBtn() {
+  const hasDir = pendingDirFile || Object.keys(storeMapSaved).length > 0;
+  document.getElementById('process-btn').disabled = !pendingInvFile || !hasDir;
+}
+
+async function processFiles() {
+  const month = document.getElementById('report-month').value;
+  if (!month) { showToast('Please select a report month', 'error'); return; }
+  const btn = document.getElementById('process-btn');
+  btn.disabled = true; btn.textContent = 'Processing...';
+  const bar = document.getElementById('progress-bar');
+  const fill = document.getElementById('progress-fill');
+  const msg = document.getElementById('progress-msg');
+  bar.style.display = 'block';
+
+  try {
+    // 1. Parse store directory (if provided)
+    if (pendingDirFile) {
+      msg.textContent = 'Reading store directory...'; fill.style.width = '10%';
+      await sleep(20);
+      storeMap = await parseStoreDirectory(pendingDirFile);
+      storeMapSaved = { ...storeMap };
+      LS.set('t4l_storemap', JSON.stringify(storeMapSaved));
+    }
+
+    // 2. Parse inventory
+    msg.textContent = 'Reading inventory report...'; fill.style.width = '30%';
+    await sleep(20);
+    const rows = await parseInventory(pendingInvFile);
+
+    // 3. Aggregate
+    msg.textContent = 'Aggregating ' + rows.length.toLocaleString() + ' records...'; fill.style.width = '60%';
+    await sleep(20);
+    const data = aggregateData(rows, storeMap, month);
+
+    // 4. Save snapshot
+    msg.textContent = 'Saving snapshot...'; fill.style.width = '90%';
+    snapshots[month] = data;
+    const keys = Object.keys(snapshots).sort();
+    LS.set('t4l_snapshots', JSON.stringify(keys));
+    if (!LS.set('t4l_snap_' + month, JSON.stringify(data))) { showToast('Storage unavailable — data is session-only (open the file directly in Chrome)', 'error'); }
+
+    fill.style.width = '100%';
+    await sleep(200);
+    updateSnapshotDropdown();
+    loadSnapshot(month);
+    closeUpload();
+    showToast('✓ Imported ' + rows.length.toLocaleString() + ' records for ' + fmtMonth(month), 'success');
+  } catch(err) {
+    showToast('Error: ' + err.message, 'error');
+    console.error(err);
+  }
+  btn.disabled = false; btn.textContent = 'Process & Import';
+  bar.style.display = 'none'; msg.textContent = '';
+}
+
+// ── Parsers ────────────────────────────────────────────────────────────────
+function parseInventory(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const wb = XLSX.read(e.target.result, { type: 'array' });
+        const ws = wb.Sheets['Report Output1'] || wb.Sheets[wb.SheetNames[0]];
+        // Headers are on row 3 (index 2)
+        const rows = XLSX.utils.sheet_to_json(ws, { range: 2, defval: '' });
+        // Remove the last "Total" summary row
+        const filtered = rows.filter(r => {
+          const loc = String(r['Location'] || '');
+          return loc && loc !== 'Total' && /^\d+:/.test(loc);
+        });
+        resolve(filtered);
+      } catch(err) { reject(err); }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function parseStoreDirectory(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const wb = XLSX.read(e.target.result, { type: 'array' });
+        const ws = wb.Sheets['Sheet1'] || wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        const map = {};
+        let currentDirector = '';
+        let currentASM = '';
+        for (const row of rows) {
+          const col0 = String(row[0] || '').trim();
+          const col1 = String(row[1] || '').trim();
+          const col4 = String(row[4] || '').trim();
+          // Skip section header rows (col1 is not an 8-digit store ID)
+          if (!/^\d{8}$/.test(col1)) {
+            // Might be a director header row
+            if (col0 && col0 !== 'DIRECTOR' && col0.length > 2) currentDirector = col0;
+            continue;
+          }
+          // col4 is ASM name (skip if it's the header text "ASM NAME")
+          if (col4 && col4 !== 'ASM NAME') currentASM = col4;
+          const storeNum = col1.slice(-3).replace(/^0+/, '') || col1.slice(-3); // last 3 digits
+          const storeNumClean = parseInt(col1.slice(-3), 10).toString();
+          map[storeNumClean] = {
+            director: currentDirector,
+            asm: currentASM,
+            storeName: String(row[2] || '').trim(),
+            address: String(row[3] || '').trim(),
+            storeId: col1
+          };
+        }
+        resolve(map);
+      } catch(err) { reject(err); }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+// ── Aggregation ────────────────────────────────────────────────────────────
+function aggregateData(rows, sMap, month) {
+  const byProduct = {};   // productName → { sku, category, subCat, totalQty, totalCost, storeSet, statuses }
+  const byStore = {};     // storeNum → { info, totalQty, totalCost, skuSet, byCategory }
+  const byASM = {};       // asm → { director, totalQty, totalCost, storeSet, skuSet }
+  const byDirector = {};  // director → { totalQty, totalCost, storeSet }
+  const byCategory = {};  // cat → { qty, cost }
+  const byStatus = {};    // status → { qty, cost }
+
+  for (const row of rows) {
+    const loc = String(row['Location'] || '');
+    const storeNum = loc.split(':')[0].trim();
+    const info = sMap[storeNum] || { director: 'Unknown', asm: 'Unknown', storeName: loc, address: '', storeId: '' };
+    const qty = parseFloat(row['Quantity']) || 0;
+    const cost = parseFloat(row['Total Cost']) || 0;
+    const cat = (String(row['Product Category'] || '')).trim() || 'Unknown';
+    const subCat = (String(row['Product Sub Category'] || '')).trim();
+    const name = (String(row['Product Name'] || '')).trim();
+    const sku = (String(row['SKU'] || '')).trim();
+    const status = (String(row['Inventory Status'] || '')).trim();
+    const dir = info.director;
+    const asm = info.asm;
+
+    // Product
+    if (!byProduct[name]) byProduct[name] = { sku, category: cat, subCat, totalQty: 0, totalCost: 0, storeSet: new Set(), statuses: {} };
+    byProduct[name].totalQty += qty;
+    byProduct[name].totalCost += cost;
+    byProduct[name].storeSet.add(storeNum);
+    byProduct[name].statuses[status] = (byProduct[name].statuses[status] || 0) + qty;
+
+    // Store
+    if (!byStore[storeNum]) byStore[storeNum] = { info, totalQty: 0, totalCost: 0, skuSet: new Set(), byCategory: {} };
+    byStore[storeNum].totalQty += qty;
+    byStore[storeNum].totalCost += cost;
+    byStore[storeNum].skuSet.add(sku);
+    byStore[storeNum].byCategory[cat] = (byStore[storeNum].byCategory[cat] || 0) + qty;
+
+    // ASM
+    if (!byASM[asm]) byASM[asm] = { director: dir, totalQty: 0, totalCost: 0, storeSet: new Set(), skuSet: new Set() };
+    byASM[asm].totalQty += qty;
+    byASM[asm].totalCost += cost;
+    byASM[asm].storeSet.add(storeNum);
+    byASM[asm].skuSet.add(sku);
+
+    // Director
+    if (!byDirector[dir]) byDirector[dir] = { totalQty: 0, totalCost: 0, storeSet: new Set() };
+    byDirector[dir].totalQty += qty;
+    byDirector[dir].totalCost += cost;
+    byDirector[dir].storeSet.add(storeNum);
+
+    // Category
+    if (!byCategory[cat]) byCategory[cat] = { qty: 0, cost: 0 };
+    byCategory[cat].qty += qty; byCategory[cat].cost += cost;
+
+    // Status
+    if (!byStatus[status]) byStatus[status] = { qty: 0, cost: 0 };
+    byStatus[status].qty += qty; byStatus[status].cost += cost;
+  }
+
+  // Serialize sets
+  const ser = obj => {
+    const r = {}; for (const k in obj) {
+      r[k] = { ...obj[k] };
+      if (r[k].storeSet) { r[k].storeCount = r[k].storeSet.size; delete r[k].storeSet; }
+      if (r[k].skuSet)   { r[k].skuCount = r[k].skuSet.size;   delete r[k].skuSet;   }
+      if (r[k].statuses) r[k].topStatus = Object.entries(r[k].statuses).sort((a,b) => b[1]-a[1])[0]?.[0] || '';
+    }
+    return r;
+  };
+
+  const storesSer = {};
+  for (const k in byStore) {
+    storesSer[k] = { ...byStore[k], skuCount: byStore[k].skuSet.size };
+    delete storesSer[k].skuSet;
+  }
+
+  return {
+    month,
+    rowCount: rows.length,
+    byProduct: ser(byProduct),
+    byStore: storesSer,
+    byASM: ser(byASM),
+    byDirector: ser(byDirector),
+    byCategory,
+    byStatus
+  };
+}
+
+// ── Filter & derive ─────────────────────────────────────────────────────────
+function deriveFiltered(data) {
+  if (!data) return null;
+  const { director, asm, store, cat } = filters;
+
+  // Determine which stores are in scope
+  let scopeStores = null; // null = all
+  if (store) {
+    scopeStores = new Set([store]);
+  } else if (asm) {
+    scopeStores = new Set(Object.entries(data.byStore).filter(([k, v]) => v.info.asm === asm).map(([k]) => k));
+  } else if (director) {
+    scopeStores = new Set(Object.entries(data.byStore).filter(([k, v]) => v.info.director === director).map(([k]) => k));
+  }
+
+  // Need to re-derive product/asm/director totals if we have a scope
+  // For simplicity when no scope, use precomputed; with scope, need raw re-aggregation
+  // We'll use byStore data to compute scoped totals
+
+  let totalQty = 0, totalCost = 0, storeCount = 0, skuSet = new Set();
+  const asmTotals = {}, dirTotals = {}, catTotals = {}, statusTotals = {};
+  const productTotals = {};
+
+  for (const [sNum, sData] of Object.entries(data.byStore)) {
+    if (scopeStores && !scopeStores.has(sNum)) continue;
+    totalQty += sData.totalQty;
+    totalCost += sData.totalCost;
+    storeCount++;
+  }
+
+  // Re-derive product list from byProduct applying store scope
+  // For category filter, apply to byProduct
+  const products = {};
+  for (const [name, p] of Object.entries(data.byProduct)) {
+    if (cat !== 'all' && p.category !== cat) continue;
+    products[name] = { ...p };
+  }
+
+  // Build ASM summary from byASM filtered by director
+  const asmRows = [];
+  const maxCost = Math.max(...Object.values(data.byASM).map(a => a.totalCost), 1);
+  for (const [asmName, a] of Object.entries(data.byASM)) {
+    if (director && a.director !== director) continue;
+    if (asm && asmName !== asm) continue;
+    asmRows.push({ asm: asmName, director: a.director, storeCount: a.storeCount, skuCount: a.skuCount, totalQty: a.totalQty, totalCost: a.totalCost, barPct: Math.round((a.totalCost / maxCost) * 100) });
+  }
+  asmRows.sort((a, b) => b.totalCost - a.totalCost);
+
+  return { totalQty, totalCost, storeCount, products, asmRows, month: data.month, byCategory: data.byCategory, byStatus: data.byStatus, byDirector: data.byDirector, byASM: data.byASM };
+}
+
+// ── Load & render ──────────────────────────────────────────────────────────
+function loadSnapshot(key) {
+  if (!key || !snapshots[key]) return;
+  currentKey = key;
+  document.getElementById('snapshot-select').value = key;
+  filters = { director: '', asm: '', store: '', cat: 'all' };
+  currentData = snapshots[key];
+  populateFilterDropdowns(currentData);
+  render();
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('dashboard').style.display = 'block';
+  document.getElementById('filters-bar').style.display = 'flex';
+}
+
+function populateFilterDropdowns(data) {
+  const directors = [...new Set(Object.values(data.byDirector).length ? Object.keys(data.byDirector) : ['Unknown'])].sort();
+  const asms = Object.entries(data.byASM).sort((a,b) => a[0].localeCompare(b[0]));
+  const stores = Object.entries(data.byStore).map(([k, v]) => ({ num: k, name: v.info.storeName || k })).sort((a,b) => parseInt(a.num) - parseInt(b.num));
+
+  const dSel = document.getElementById('f-director');
+  dSel.innerHTML = '<option value="">All Directors</option>' + Object.keys(data.byDirector).sort().map(d => `<option value="${e(d)}">${e(d)}</option>`).join('');
+
+  const aSel = document.getElementById('f-asm');
+  aSel.innerHTML = '<option value="">All ASMs</option>' + Object.entries(data.byASM).sort((a,b)=>a[0].localeCompare(b[0])).map(([name, a]) => `<option value="${e(name)}">${e(name)} (${a.storeCount} stores)</option>`).join('');
+
+  const sSel = document.getElementById('f-store');
+  sSel.innerHTML = '<option value="">All Stores</option>' + stores.map(s => `<option value="${e(s.num)}">${e(s.name)}</option>`).join('');
+}
+
+function onFilterChange(type) {
+  filters.director = document.getElementById('f-director').value;
+  filters.asm = document.getElementById('f-asm').value;
+  filters.store = document.getElementById('f-store').value;
+  // Cascade: if director changed, reset ASM and store
+  if (type === 'director') { filters.asm = ''; filters.store = ''; document.getElementById('f-asm').value = ''; document.getElementById('f-store').value = ''; }
+  if (type === 'asm') { filters.store = ''; document.getElementById('f-store').value = ''; }
+  render();
+}
+
+function setCat(cat, btn) {
+  filters.cat = cat;
+  document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  render();
+}
+
+function resetFilters() {
+  filters = { director: '', asm: '', store: '', cat: 'all' };
+  document.getElementById('f-director').value = '';
+  document.getElementById('f-asm').value = '';
+  document.getElementById('f-store').value = '';
+  document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector('.cat-btn').classList.add('active');
+  render();
+}
+
+function render() {
+  if (!currentData) return;
+  const fd = deriveFiltered(currentData);
+  const prev = compareKey && snapshots[compareKey] ? deriveFiltered(snapshots[compareKey]) : null;
+
+  // Scope label
+  let scopeLabel = fmtMonth(currentData.month);
+  if (filters.store) scopeLabel += ' · Store ' + filters.store;
+  else if (filters.asm) scopeLabel += ' · ' + filters.asm;
+  else if (filters.director) scopeLabel += ' · ' + filters.director;
+  document.getElementById('filter-scope-label').textContent = scopeLabel;
+
+  renderKPIs(fd, prev);
+  renderCharts(fd);
+  renderASMTable(fd);
+  renderTable();
+}
+
+// ── KPIs ───────────────────────────────────────────────────────────────────
+function renderKPIs(fd, prev) {
+  const skuCount = Object.keys(fd.products).length;
+  set('kpi-stores', fd.storeCount.toLocaleString());
+  set('kpi-skus', skuCount.toLocaleString());
+  set('kpi-units', fd.totalQty.toLocaleString());
+  set('kpi-value', '$' + fmt$(fd.totalCost));
+  set('kpi-avg', '$' + fmt$(fd.storeCount ? fd.totalCost / fd.storeCount : 0));
+
+  if (prev) {
+    chg('kpi-stores-chg', fd.storeCount, prev.storeCount);
+    chg('kpi-skus-chg', skuCount, Object.keys(prev.products).length);
+    chg('kpi-units-chg', fd.totalQty, prev.totalQty);
+    chg('kpi-value-chg', fd.totalCost, prev.totalCost);
+    chg('kpi-avg-chg', fd.storeCount ? fd.totalCost/fd.storeCount : 0, prev.storeCount ? prev.totalCost/prev.storeCount : 0);
+  } else {
+    ['kpi-stores-chg','kpi-skus-chg','kpi-units-chg','kpi-value-chg','kpi-avg-chg'].forEach(id => set(id, ''));
+  }
+}
+
+function chg(id, curr, prev) {
+  if (!prev) { set(id, ''); return; }
+  const pct = ((curr - prev) / prev * 100).toFixed(1);
+  const up = curr >= prev;
+  document.getElementById(id).className = 'kpi-change ' + (up ? 'up' : 'down');
+  set(id, (up ? '▲' : '▼') + ' ' + Math.abs(pct) + '% vs ' + fmtMonth(compareKey));
+}
+
+// ── Charts ─────────────────────────────────────────────────────────────────
+function renderCharts(fd) {
+  // Top 20 products
+  const products = Object.entries(fd.products).sort((a,b) => b[1].totalQty - a[1].totalQty).slice(0, 20);
+  buildChart('chart-top-products', 'bar', {
+    labels: products.map(([n]) => n.length > 35 ? n.slice(0, 33) + '…' : n),
+    datasets: [{ label: 'Units', data: products.map(([,p]) => p.totalQty), backgroundColor: '#4f9eff99', borderColor: '#4f9eff', borderWidth: 1 }]
+  }, { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#666' }, grid: { color: '#1a1a2e' } }, y: { ticks: { color: '#ccc', font: { size: 11 } }, grid: { color: '#1a1a2e' } } } });
+
+  // Category donut
+  const cats = fd.byCategory;
+  const catColors = { DEVICE: '#4f9eff', ACCESSORY: '#22c55e', MISCELLANEOUS: '#f59e0b', Unknown: '#555' };
+  buildChart('chart-category', 'doughnut', {
+    labels: Object.keys(cats),
+    datasets: [{ data: Object.values(cats).map(c => c.qty), backgroundColor: Object.keys(cats).map(k => catColors[k] || '#8b5cf6'), borderWidth: 0 }]
+  }, { plugins: { legend: { position: 'bottom', labels: { color: '#888', font: { size: 11 } } } } });
+
+  // Status donut
+  const statuses = fd.byStatus;
+  const sColors = { AVAILABLE: '#22c55e', ON_ORDER: '#4f9eff', NON_SELLABLE: '#ef4444' };
+  buildChart('chart-status', 'doughnut', {
+    labels: Object.keys(statuses),
+    datasets: [{ data: Object.values(statuses).map(s => s.qty), backgroundColor: Object.keys(statuses).map(k => sColors[k] || '#888'), borderWidth: 0 }]
+  }, { plugins: { legend: { position: 'bottom', labels: { color: '#888', font: { size: 11 } } } } });
+
+  // ASM value bar
+  const asmData = Object.entries(fd.byASM).filter(([k]) => !filters.director || fd.byASM[k].director === filters.director).sort((a,b) => b[1].totalCost - a[1].totalCost).slice(0, 15);
+  buildChart('chart-asm-value', 'bar', {
+    labels: asmData.map(([k]) => k),
+    datasets: [{ label: 'Value ($)', data: asmData.map(([,v]) => Math.round(v.totalCost)), backgroundColor: '#8b5cf699', borderColor: '#8b5cf6', borderWidth: 1 }]
+  }, { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#888', font: { size: 10 } }, grid: { color: '#1a1a2e' } }, y: { ticks: { color: '#666', callback: v => '$' + fmt$(v) }, grid: { color: '#1a1a2e' } } } });
+
+  // Director units
+  const dirData = Object.entries(fd.byDirector).sort((a,b) => b[1].totalQty - a[1].totalQty);
+  buildChart('chart-director', 'bar', {
+    labels: dirData.map(([k]) => k),
+    datasets: [
+      { label: 'Units', data: dirData.map(([,v]) => v.totalQty), backgroundColor: '#22c55e99', borderColor: '#22c55e', borderWidth: 1 },
+      { label: 'Value', data: dirData.map(([,v]) => Math.round(v.totalCost)), backgroundColor: '#f59e0b99', borderColor: '#f59e0b', borderWidth: 1, yAxisID: 'y2' }
+    ]
+  }, { plugins: { legend: { labels: { color: '#888' } } }, scales: { x: { ticks: { color: '#888' }, grid: { color: '#1a1a2e' } }, y: { ticks: { color: '#22c55e' }, grid: { color: '#1a1a2e' } }, y2: { position: 'right', ticks: { color: '#f59e0b', callback: v => '$' + fmt$(v) }, grid: { drawOnChartArea: false } } } });
+}
+
+function buildChart(id, type, chartData, options) {
+  const canvas = document.getElementById(id);
+  if (charts[id]) { charts[id].destroy(); }
+  const defaults = { responsive: true, maintainAspectRatio: true, plugins: { legend: { labels: { color: '#888' } }, tooltip: { backgroundColor: '#1a1a2e', titleColor: '#ccc', bodyColor: '#aaa', borderColor: '#2a2a3e', borderWidth: 1 } } };
+  charts[id] = new Chart(canvas, { type, data: chartData, options: mergeDeep(defaults, options || {}) });
+}
+
+// ── ASM table ──────────────────────────────────────────────────────────────
+function renderASMTable(fd) {
+  const tbody = document.getElementById('asm-tbody');
+  tbody.innerHTML = fd.asmRows.map(a => `
+    <tr>
+      <td style="color:#888">${e(a.director)}</td>
+      <td style="font-weight:600">${e(a.asm)}</td>
+      <td>${a.storeCount}</td>
+      <td>${a.skuCount.toLocaleString()}</td>
+      <td>${a.totalQty.toLocaleString()}</td>
+      <td style="color:#f59e0b">$${fmt$(a.totalCost)}</td>
+      <td style="color:#888">$${fmt$(a.storeCount ? a.totalCost / a.storeCount : 0)}</td>
+      <td class="bar-cell"><div class="mini-bar" style="width:${a.barPct}%"></div></td>
+    </tr>`).join('');
+}
+
+// ── Product table ──────────────────────────────────────────────────────────
+function renderTable() {
+  if (!currentData) return;
+  const fd = deriveFiltered(currentData);
+  const q = document.getElementById('product-search').value.toLowerCase();
+  const sort = document.getElementById('sort-select').value;
+
+  let rows = Object.entries(fd.products).map(([name, p]) => ({
+    name, sku: p.sku, category: p.category, subCat: p.subCat,
+    totalQty: p.totalQty, totalCost: p.totalCost,
+    avgCost: p.totalQty ? p.totalCost / p.totalQty : 0,
+    storeCount: p.storeCount, topStatus: p.topStatus
+  }));
+
+  if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q) || r.sku.toLowerCase().includes(q) || r.subCat.toLowerCase().includes(q));
+
+  const [sf, sd] = sort.split('-');
+  rows.sort((a, b) => {
+    const v = sf === 'units' ? [a.totalQty, b.totalQty] : sf === 'value' ? [a.totalCost, b.totalCost] : sf === 'avg' ? [a.avgCost, b.avgCost] : sf === 'stores' ? [a.storeCount, b.storeCount] : sf === 'name' ? [a.name, b.name] : [a.sku, b.sku];
+    if (sd === 'asc') return v[0] > v[1] ? 1 : v[0] < v[1] ? -1 : 0;
+    return v[0] < v[1] ? 1 : v[0] > v[1] ? -1 : 0;
+  });
+
+  document.getElementById('tbl-count').textContent = rows.length.toLocaleString() + ' products';
+
+  const catBadge = { DEVICE: 'badge-device', ACCESSORY: 'badge-accessory', MISCELLANEOUS: 'badge-misc' };
+  const stBadge = { AVAILABLE: 'badge-available', ON_ORDER: 'badge-order', NON_SELLABLE: 'badge-non' };
+
+  document.getElementById('product-tbody').innerHTML = rows.slice(0, 500).map(r => `
+    <tr>
+      <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis" title="${e(r.name)}">${e(r.name)}</td>
+      <td style="color:#666;font-family:monospace">${e(r.sku)}</td>
+      <td><span class="badge ${catBadge[r.category]||'badge-misc'}">${e(r.category)}</span></td>
+      <td style="color:#888;max-width:160px;overflow:hidden;text-overflow:ellipsis">${e(r.subCat)}</td>
+      <td style="text-align:right;font-weight:600">${r.totalQty.toLocaleString()}</td>
+      <td style="text-align:right;color:#f59e0b">$${fmt$(r.totalCost)}</td>
+      <td style="text-align:right;color:#888">$${fmt$(r.avgCost)}</td>
+      <td style="text-align:right">${r.storeCount}</td>
+      <td><span class="badge ${stBadge[r.topStatus]||''}">${e(r.topStatus)}</span></td>
+    </tr>`).join('');
+}
+
+// ── Snapshots ──────────────────────────────────────────────────────────────
+function updateSnapshotDropdown() {
+  const sel = document.getElementById('snapshot-select');
+  const keys = Object.keys(snapshots).sort().reverse();
+  sel.innerHTML = '<option value="">-- Select Month --</option>' + keys.map(k => `<option value="${k}">${fmtMonth(k)}</option>`).join('');
+  if (currentKey) sel.value = currentKey;
+}
+
+function toggleCompare() {
+  const btn = document.getElementById('compare-btn');
+  if (compareKey) {
+    compareKey = null; btn.textContent = '▼ Compare Month'; btn.classList.remove('active');
+  } else {
+    const keys = Object.keys(snapshots).filter(k => k !== currentKey).sort().reverse();
+    if (!keys.length) { showToast('No other months to compare — import another month first', 'error'); return; }
+    compareKey = keys[0];
+    btn.textContent = '✓ vs ' + fmtMonth(compareKey); btn.classList.add('active');
+  }
+  render();
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+function fmt$(n) { if (n >= 1e6) return (n/1e6).toFixed(1) + 'M'; if (n >= 1e3) return (n/1e3).toFixed(1) + 'K'; return Math.round(n).toLocaleString(); }
+function fmtMonth(k) { if (!k) return ''; const [y, m] = k.split('-'); return new Date(+y, +m-1).toLocaleString('en-US', { month: 'long', year: 'numeric' }); }
+function e(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function set(id, val) { const el = document.getElementById(id); if (el) el.innerHTML = val; }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function sortBy(col) { document.getElementById('sort-select').value = col === 'units' ? 'units-desc' : col === 'value' ? 'value-desc' : col === 'stores' ? 'stores-desc' : col + '-asc'; renderTable(); }
+function showToast(msg, type) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast show ' + (type || '');
+  setTimeout(() => t.classList.remove('show'), 4000);
+}
+function mergeDeep(a, b) {
+  const r = { ...a };
+  for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) r[k] = mergeDeep(a[k] || {}, b[k]); else r[k] = b[k]; }
+  return r;
+}
+</script>
+</body>
+</html>
