@@ -600,11 +600,16 @@ function aggregateData(rows, sMap, month) {
     byProduct[name].statuses[status] = (byProduct[name].statuses[status] || 0) + qty;
 
     // Store
-    if (!byStore[storeNum]) byStore[storeNum] = { info, totalQty: 0, totalCost: 0, skuSet: new Set(), byCategory: {} };
+    if (!byStore[storeNum]) byStore[storeNum] = { info, totalQty: 0, totalCost: 0, skuSet: new Set(), byCategory: {}, byCost: {}, byStatus: {}, byProduct: {} };
     byStore[storeNum].totalQty += qty;
     byStore[storeNum].totalCost += cost;
     byStore[storeNum].skuSet.add(sku);
     byStore[storeNum].byCategory[cat] = (byStore[storeNum].byCategory[cat] || 0) + qty;
+    byStore[storeNum].byCost[cat] = (byStore[storeNum].byCost[cat] || 0) + cost;
+    byStore[storeNum].byStatus[status] = (byStore[storeNum].byStatus[status] || 0) + qty;
+    if (!byStore[storeNum].byProduct[name]) byStore[storeNum].byProduct[name] = { sku, category: cat, totalQty: 0, totalCost: 0 };
+    byStore[storeNum].byProduct[name].totalQty += qty;
+    byStore[storeNum].byProduct[name].totalCost += cost;
 
     // ASM
     if (!byASM[asm]) byASM[asm] = { director: dir, totalQty: 0, totalCost: 0, storeSet: new Set(), skuSet: new Set() };
@@ -644,6 +649,12 @@ function aggregateData(rows, sMap, month) {
     storesSer[k] = { ...byStore[k], skuCount: byStore[k].skuSet.size };
     delete storesSer[k].skuSet;
   }
+  // Trim byProduct per store to top 200 SKUs by qty to keep snapshot size manageable
+  for (const k in storesSer) {
+    const bp = storesSer[k].byProduct;
+    const entries = Object.entries(bp).sort((a,b) => b[1].totalQty - a[1].totalQty).slice(0, 200);
+    storesSer[k].byProduct = Object.fromEntries(entries);
+  }
 
   return {
     month,
@@ -677,29 +688,57 @@ function deriveFiltered(data) {
   // We'll use byStore data to compute scoped totals
 
   let totalQty = 0, totalCost = 0, storeCount = 0, skuCount = 0;
-  const scopedCats = {}, scopedStatus = {};
+  const scopedCats = {}, scopedCatCost = {}, scopedStatus = {}, scopedProducts = {};
+
+  const needsScope = !!(scopeStores || cat !== 'all');
 
   for (const [sNum, sData] of Object.entries(data.byStore)) {
     if (scopeStores && !scopeStores.has(sNum)) continue;
-    totalQty += sData.totalQty;
-    totalCost += sData.totalCost;
-    skuCount += sData.skuCount || 0;
     storeCount++;
-    // Re-aggregate category breakdown from filtered stores
+
+    if (cat !== 'all') {
+      totalQty += sData.byCategory?.[cat] || 0;
+      totalCost += sData.byCost?.[cat] || 0;
+    } else {
+      totalQty += sData.totalQty;
+      totalCost += sData.totalCost;
+      skuCount += sData.skuCount || 0;
+    }
+
     for (const [c, qty] of Object.entries(sData.byCategory || {})) {
       scopedCats[c] = (scopedCats[c] || 0) + qty;
     }
+    for (const [c, cost] of Object.entries(sData.byCost || {})) {
+      scopedCatCost[c] = (scopedCatCost[c] || 0) + cost;
+    }
+    for (const [s, qty] of Object.entries(sData.byStatus || {})) {
+      scopedStatus[s] = (scopedStatus[s] || 0) + qty;
+    }
+    for (const [name, p] of Object.entries(sData.byProduct || {})) {
+      if (cat !== 'all' && p.category !== cat) continue;
+      if (!scopedProducts[name]) scopedProducts[name] = { sku: p.sku, category: p.category, totalQty: 0, totalCost: 0 };
+      scopedProducts[name].totalQty += p.totalQty;
+      scopedProducts[name].totalCost += p.totalCost;
+    }
   }
 
-  const byCategory = scopeStores ? scopedCats : data.byCategory;
-  const byStatus = data.byStatus; // status kept global (not stored per-store yet)
+  if (cat !== 'all') skuCount = Object.keys(scopedProducts).length;
 
-  // Products filtered by category
-  const products = {};
-  for (const [name, p] of Object.entries(data.byProduct)) {
-    if (cat !== 'all' && p.category !== cat) continue;
-    products[name] = { ...p };
-  }
+  const byCategory = needsScope
+    ? Object.fromEntries(Object.entries(scopedCats).map(([k,v]) => [k, { qty: v, cost: scopedCatCost[k] || 0 }]))
+    : data.byCategory;
+  const byStatus = needsScope
+    ? Object.fromEntries(Object.entries(scopedStatus).map(([k,v]) => [k, { qty: v, cost: 0 }]))
+    : data.byStatus;
+
+  const products = needsScope ? scopedProducts : (() => {
+    const p = {};
+    for (const [name, pd] of Object.entries(data.byProduct)) {
+      if (cat !== 'all' && pd.category !== cat) continue;
+      p[name] = { ...pd };
+    }
+    return p;
+  })();
 
   // Build ASM summary from byASM filtered by director
   const asmRows = [];
@@ -849,8 +888,14 @@ function renderCharts(fd) {
     datasets: [{ label: 'Value ($)', data: asmData.map(([,v]) => Math.round(v.totalCost)), backgroundColor: '#8b5cf699', borderColor: '#8b5cf6', borderWidth: 1 }]
   }, { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#888', font: { size: 10 } }, grid: { color: '#1a1a2e' } }, y: { ticks: { color: '#666', callback: v => '$' + fmt$(v) }, grid: { color: '#1a1a2e' } } } });
 
-  // Director units
-  const dirData = Object.entries(fd.byDirector).sort((a,b) => b[1].totalQty - a[1].totalQty);
+  // Director units — re-derive from asmRows so it respects active filters
+  const dirMap = {};
+  for (const row of fd.asmRows) {
+    if (!dirMap[row.director]) dirMap[row.director] = { totalQty: 0, totalCost: 0 };
+    dirMap[row.director].totalQty += row.totalQty;
+    dirMap[row.director].totalCost += row.totalCost;
+  }
+  const dirData = Object.entries(dirMap).sort((a,b) => b[1].totalQty - a[1].totalQty);
   buildChart('chart-director', 'bar', {
     labels: dirData.map(([k]) => k),
     datasets: [
