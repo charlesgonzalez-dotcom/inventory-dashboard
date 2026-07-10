@@ -676,19 +676,25 @@ function deriveFiltered(data) {
   // For simplicity when no scope, use precomputed; with scope, need raw re-aggregation
   // We'll use byStore data to compute scoped totals
 
-  let totalQty = 0, totalCost = 0, storeCount = 0, skuSet = new Set();
-  const asmTotals = {}, dirTotals = {}, catTotals = {}, statusTotals = {};
-  const productTotals = {};
+  let totalQty = 0, totalCost = 0, storeCount = 0, skuCount = 0;
+  const scopedCats = {}, scopedStatus = {};
 
   for (const [sNum, sData] of Object.entries(data.byStore)) {
     if (scopeStores && !scopeStores.has(sNum)) continue;
     totalQty += sData.totalQty;
     totalCost += sData.totalCost;
+    skuCount += sData.skuCount || 0;
     storeCount++;
+    // Re-aggregate category breakdown from filtered stores
+    for (const [c, qty] of Object.entries(sData.byCategory || {})) {
+      scopedCats[c] = (scopedCats[c] || 0) + qty;
+    }
   }
 
-  // Re-derive product list from byProduct applying store scope
-  // For category filter, apply to byProduct
+  const byCategory = scopeStores ? scopedCats : data.byCategory;
+  const byStatus = data.byStatus; // status kept global (not stored per-store yet)
+
+  // Products filtered by category
   const products = {};
   for (const [name, p] of Object.entries(data.byProduct)) {
     if (cat !== 'all' && p.category !== cat) continue;
@@ -705,7 +711,7 @@ function deriveFiltered(data) {
   }
   asmRows.sort((a, b) => b.totalCost - a.totalCost);
 
-  return { totalQty, totalCost, storeCount, products, asmRows, month: data.month, byCategory: data.byCategory, byStatus: data.byStatus, byDirector: data.byDirector, byASM: data.byASM };
+  return { totalQty, totalCost, storeCount, skuCount, products, asmRows, month: data.month, byCategory, byStatus, byDirector: data.byDirector, byASM: data.byASM };
 }
 
 // ── Load & render ──────────────────────────────────────────────────────────
@@ -785,7 +791,7 @@ function render() {
 
 // ── KPIs ───────────────────────────────────────────────────────────────────
 function renderKPIs(fd, prev) {
-  const skuCount = Object.keys(fd.products).length;
+  const skuCount = fd.skuCount != null ? fd.skuCount : Object.keys(fd.products).length;
   set('kpi-stores', fd.storeCount.toLocaleString());
   set('kpi-skus', skuCount.toLocaleString());
   set('kpi-units', fd.totalQty.toLocaleString());
