@@ -266,8 +266,24 @@ table.product-table tr:hover td { background: #12121a; }
       <canvas id="chart-category"></canvas>
     </div>
     <div class="chart-card">
-      <h3>&#128994; Inventory Status</h3>
+      <h3>&#128994; Inventory Status <span id="status-donut-hint" style="font-size:11px;color:#555;font-weight:400">&nbsp;— click a segment to drill down</span></h3>
       <canvas id="chart-status"></canvas>
+      <div id="status-drilldown" style="display:none;margin-top:12px;border-top:1px solid #1e1e2e;padding-top:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span id="status-drilldown-title" style="font-size:13px;font-weight:600;color:#ccc"></span>
+          <span onclick="filters.status='';document.getElementById('status-drilldown').style.display='none';document.getElementById('status-filter-badge').style.display='none';render();" style="cursor:pointer;color:#888;font-size:12px">✕ Clear</span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px" id="status-drill-table">
+          <thead>
+            <tr>
+              <th style="text-align:left;color:#555;padding:4px 8px;font-size:11px">Director</th>
+              <th style="text-align:left;color:#555;padding:4px 8px;font-size:11px">ASM</th>
+              <th style="text-align:right;color:#555;padding:4px 8px;font-size:11px">Units</th>
+            </tr>
+          </thead>
+          <tbody id="status-drill-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -332,7 +348,7 @@ table.product-table tr:hover td { background: #12121a; }
 
   <!-- Product table -->
   <div class="table-section" style="margin-top:16px">
-    <div class="section-divider"><h2>Product Inventory</h2></div>
+    <div class="section-divider" style="display:flex;align-items:center;gap:12px"><h2>Product Inventory</h2><span id="status-filter-badge" onclick="filters.status='';this.style.display='none';render();" style="display:none;cursor:pointer;background:#ef444433;border:1px solid #ef4444;color:#ef4444;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600"></span></div>
     <div class="table-header" style="margin-top:12px">
       <div class="tbl-count" id="tbl-count"></div>
       <div class="table-controls">
@@ -384,7 +400,7 @@ let storeMap = {};        // { storeNum: { director, asm, storeName, address } }
 let storeMapSaved = {};   // persisted to localStorage
 let currentKey = null;
 let compareKey = null;
-let filters = { director: '', asm: '', store: '', cat: 'all' };
+let filters = { director: '', asm: '', store: '', cat: 'all', status: '' };
 let currentData = null;   // derived from currentKey + filters
 let charts = {};
 let pendingInvFile = null;
@@ -639,7 +655,7 @@ function aggregateData(rows, sMap, month) {
       r[k] = { ...obj[k] };
       if (r[k].storeSet) { r[k].storeCount = r[k].storeSet.size; delete r[k].storeSet; }
       if (r[k].skuSet)   { r[k].skuCount = r[k].skuSet.size;   delete r[k].skuSet;   }
-      if (r[k].statuses) r[k].topStatus = Object.entries(r[k].statuses).sort((a,b) => b[1]-a[1])[0]?.[0] || '';
+      if (r[k].statuses) { r[k].topStatus = Object.entries(r[k].statuses).sort((a,b) => b[1]-a[1])[0]?.[0] || ''; } // keep statuses for drilldown
     }
     return r;
   };
@@ -671,7 +687,7 @@ function aggregateData(rows, sMap, month) {
 // ── Filter & derive ─────────────────────────────────────────────────────────
 function deriveFiltered(data) {
   if (!data) return null;
-  const { director, asm, store, cat } = filters;
+  const { director, asm, store, cat, status } = filters;
 
   // Determine which stores are in scope
   let scopeStores = null; // null = all
@@ -731,7 +747,7 @@ function deriveFiltered(data) {
     ? Object.fromEntries(Object.entries(scopedStatus).map(([k,v]) => [k, { qty: v, cost: 0 }]))
     : data.byStatus;
 
-  const products = needsScope ? scopedProducts : (() => {
+  let products = needsScope ? scopedProducts : (() => {
     const p = {};
     for (const [name, pd] of Object.entries(data.byProduct)) {
       if (cat !== 'all' && pd.category !== cat) continue;
@@ -739,6 +755,16 @@ function deriveFiltered(data) {
     }
     return p;
   })();
+
+  // Apply status filter to products
+  if (status) {
+    const filtered = {};
+    for (const [name, p] of Object.entries(products)) {
+      if (p.statuses && p.statuses[status]) filtered[name] = p;
+      else if (p.topStatus === status) filtered[name] = p;
+    }
+    products = filtered;
+  }
 
   // Build ASM summary from byASM filtered by director
   const asmRows = [];
@@ -800,7 +826,9 @@ function setCat(cat, btn) {
 }
 
 function resetFilters() {
-  filters = { director: '', asm: '', store: '', cat: 'all' };
+  filters = { director: '', asm: '', store: '', cat: 'all', status: '' };
+  const badge = document.getElementById('status-filter-badge');
+  if (badge) badge.style.display = 'none';
   document.getElementById('f-director').value = '';
   document.getElementById('f-asm').value = '';
   document.getElementById('f-store').value = '';
@@ -876,10 +904,28 @@ function renderCharts(fd) {
   // Status donut
   const statuses = fd.byStatus;
   const sColors = { AVAILABLE: '#22c55e', ON_ORDER: '#4f9eff', NON_SELLABLE: '#ef4444' };
+  const statusLabels = Object.keys(statuses);
   buildChart('chart-status', 'doughnut', {
-    labels: Object.keys(statuses),
-    datasets: [{ data: Object.values(statuses).map(s => s.qty), backgroundColor: Object.keys(statuses).map(k => sColors[k] || '#888'), borderWidth: 0 }]
-  }, { plugins: { legend: { position: 'bottom', labels: { color: '#888', font: { size: 11 } } } } });
+    labels: statusLabels,
+    datasets: [{ data: Object.values(statuses).map(s => s.qty), backgroundColor: statusLabels.map(k => sColors[k] || '#8b5cf6'), borderWidth: filters.status ? 0 : 2, borderColor: statusLabels.map(k => filters.status === k ? '#fff' : 'transparent') }]
+  }, {
+    onClick: (evt, els) => {
+      if (!els.length) return;
+      const label = statusLabels[els[0].index];
+      if (filters.status === label) {
+        filters.status = '';
+        document.getElementById('status-filter-badge').style.display = 'none';
+        document.getElementById('status-drilldown').style.display = 'none';
+      } else {
+        filters.status = label;
+        document.getElementById('status-filter-badge').textContent = '✕ ' + label;
+        document.getElementById('status-filter-badge').style.display = 'inline-block';
+        renderStatusDrilldown(label);
+      }
+      render();
+    },
+    plugins: { legend: { position: 'bottom', labels: { color: '#888', font: { size: 11 } } } }
+  });
 
   // ASM value bar
   const asmData = Object.entries(fd.byASM).filter(([k]) => !filters.director || fd.byASM[k].director === filters.director).sort((a,b) => b[1].totalCost - a[1].totalCost).slice(0, 15);
@@ -995,6 +1041,37 @@ function renderCompareTable() {
 function setCmpDir(dir, btn) {
   cmpDirFilter = dir;
   renderCompareTable();
+}
+
+function renderStatusDrilldown(status) {
+  if (!currentData) return;
+  const sColors = { AVAILABLE: '#22c55e', ON_ORDER: '#4f9eff', NON_SELLABLE: '#ef4444' };
+  const color = sColors[status] || '#8b5cf6';
+
+  // Build ASM-level status breakdown from byStore
+  const asmStatus = {};
+  for (const [sNum, sData] of Object.entries(currentData.byStore)) {
+    const qty = sData.byStatus?.[status] || 0;
+    if (!qty) continue;
+    const asm = sData.info?.asm || 'Unknown';
+    const dir = sData.info?.director || 'Unknown';
+    if (!asmStatus[asm]) asmStatus[asm] = { director: dir, qty: 0 };
+    asmStatus[asm].qty += qty;
+  }
+
+  const rows = Object.entries(asmStatus).sort((a,b) => b[1].qty - a[1].qty);
+
+  document.getElementById('status-drilldown-title').innerHTML = `<span style="color:${color}">${status}</span> by ASM`;
+  document.getElementById('status-drill-tbody').innerHTML = rows.map(([asm, d], i) => {
+    const prevDir = i > 0 && rows[i-1][1].director === d.director;
+    return `<tr>
+      <td style="padding:5px 8px;border-bottom:1px solid #0f0f1a;color:#666;font-size:11px">${prevDir ? '' : e(d.director)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #0f0f1a;color:#ccc">${e(asm)}</td>
+      <td style="padding:5px 8px;border-bottom:1px solid #0f0f1a;text-align:right;color:${color};font-weight:600">${d.qty.toLocaleString()}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('status-drilldown').style.display = 'block';
 }
 
 // ── Product table ──────────────────────────────────────────────────────────
