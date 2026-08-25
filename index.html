@@ -780,6 +780,22 @@ function deriveFiltered(data) {
   return { totalQty, totalCost, storeCount, skuCount, products, asmRows, month: data.month, byCategory, byStatus, byDirector: data.byDirector, byASM: data.byASM };
 }
 
+// ── Filtered-data cache ────────────────────────────────────────────────────
+// deriveFiltered() re-aggregates every store/product, which is expensive for
+// large datasets. Search input and sort changes call renderTable() on every
+// keystroke without touching `filters`, so cache the result keyed by the
+// snapshot + active filters and only recompute when those actually change.
+let fdCache = null;
+let fdCacheKey = '';
+function getFilteredData() {
+  const key = currentKey + '|' + JSON.stringify(filters);
+  if (!fdCache || fdCacheKey !== key) {
+    fdCache = deriveFiltered(currentData);
+    fdCacheKey = key;
+  }
+  return fdCache;
+}
+
 // ── Load & render ──────────────────────────────────────────────────────────
 function loadSnapshot(key) {
   if (!key || !snapshots[key]) return;
@@ -840,7 +856,7 @@ function resetFilters() {
 
 function render() {
   if (!currentData) return;
-  const fd = deriveFiltered(currentData);
+  const fd = getFilteredData();
   const prev = compareKey && snapshots[compareKey] ? deriveFiltered(snapshots[compareKey]) : null;
 
   // Scope label
@@ -1100,7 +1116,7 @@ function renderStatusDrilldown(status) {
 // ── Product table ──────────────────────────────────────────────────────────
 function renderTable() {
   if (!currentData) return;
-  const fd = deriveFiltered(currentData);
+  const fd = getFilteredData();
   const q = document.getElementById('product-search').value.toLowerCase();
   const sort = document.getElementById('sort-select').value;
 
